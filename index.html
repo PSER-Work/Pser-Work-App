@@ -153,7 +153,7 @@ async function form(){gpsStart();const r=S.rows[V.h],lk=r.s=='Submitted'||!!(r.m
  slot('h','Photo 1 · Respondent / in front of the house',p1,r.lat,r.lng)+slot('d','Photo 2 · Door marking',p2,r.lat2,r.lng2)+
  `<div class=c><div class=lb>Status</div><select id=sts ${d||(ol?'disabled':'')} onchange="remL()"><option value="">-- Select status --</option><option ${sel=='Draft'?'selected':''}>Draft</option><option ${sel=='Submitted'?'selected':''}>Submitted</option></select><div class=lb id=rl></div><textarea id=rem rows=3 oninput="cdU()" placeholder="Remarks" ${d}>${esc(r.rem)}</textarea>${lk?'':'<button onclick=saveF()>Save</button>'}</div>`;olT();if(CH==V.h)cdP();agAll()}
 function olT(){const o=$('#olc'),on=!!(o&&o.value),c=$('#codes'),s=$('#sts');if(c)c.style.display=on?'none':'block';if(s){if(on){s.value='Draft';s.disabled=true}else if(o&&!o.disabled)s.disabled=false}remL()}
-var isFa=k=>/^FA/.test(k),fl=i=>{let s='',x=i;do{s=String.fromCharCode(65+x%26)+s;x=Math.floor(x/26)-1}while(x>=0);return s};
+var isFa=k=>/^FA/.test(k)&&k!='FA3_H',fl=i=>{let s='',x=i;do{s=String.fromCharCode(65+x%26)+s;x=Math.floor(x/26)-1}while(x>=0);return s};
 // age from a date of birth (dd-mm-yyyy picked in the date control) up to today
 function agM(m){const inp=m.querySelector('input[type=date][data-k]'),dv=m.querySelector('.age');if(!inp||!dv)return;const v=inp.value;if(!v){dv.textContent='';return}
  const p=v.split('-').map(Number),t=new Date();let y=t.getFullYear()-p[0];if(t.getMonth()+1<p[1]||(t.getMonth()+1==p[1]&&t.getDate()<p[2]))y--;
@@ -210,7 +210,7 @@ async function saveF(){const r=S.rows[V.h],miss=collect(r),ol=r.mn.OutLoc=='Yes'
 function fit(c,mx){mx=mx||220000;let s=c;for(let k=0;k<10;k++){for(let q=.92;q>=.55;q-=.05){const d=s.toDataURL('image/jpeg',q);if(d.length*.75<=mx)return d}const t=document.createElement('canvas');t.width=Math.round(s.width*.9);t.height=Math.round(s.height*.9);t.getContext('2d').drawImage(s,0,0,t.width,t.height);s=t}return s.toDataURL('image/jpeg',.45)}
 // ---------- GPS + CAMERA (fully offline: GPS needs only satellites; a photo never waits more than 10 seconds for the location) ----------
 let GPS=null,GW=null,GE=0;try{GPS=JSON.parse(localStorage.getItem('gps')||'null')}catch(e){}
-const pg=()=>!!(S&&S.rows&&Object.values(S.rows).some(r=>r.gp)),fresh=()=>GPS&&Date.now()-GPS.t<=5000?GPS:null,
+const pg=()=>!!(S&&S.rows&&Object.values(S.rows).some(r=>r.gp)),fresh=()=>GPS&&Date.now()-GPS.t<=8000?GPS:null,
 mkFix=p=>({la:p.coords.latitude.toFixed(6),lo:p.coords.longitude.toFixed(6),ac:Math.round(p.coords.accuracy),t:Date.now()});
 function gset(p){GE=0;GPS=mkFix(p);try{localStorage.setItem('gps',JSON.stringify(GPS))}catch(e){}fillPending(GPS);return GPS}
 // a photo taken without a GPS fix receives the first fix that arrives within 3 minutes (the user has not moved far by then)
@@ -219,12 +219,12 @@ function gpsStart(){if(GW!=null||!navigator.geolocation)return;
  GW=navigator.geolocation.watchPosition(gset,e=>{GE=e.code;if(e.code!=1){gpsStop();setTimeout(()=>{if(V.h||pg())gpsStart()},3000)}},{enableHighAccuracy:true,maximumAge:0,timeout:30000})}
 function gpsStop(){if(GW!=null){try{navigator.geolocation.clearWatch(GW)}catch(e){}GW=null}}
 const gpsTxt=()=>{const f=fresh();if(f)return `📍 GPS ready (accuracy ±${f.ac} m)`;return GE==1?'⚠ Location permission is denied. Allow location access for this app in the browser / phone settings.':'📡 Searching for GPS... (works without internet; a clear view of the sky gives the best accuracy)'};
-// Best fix within 10 seconds: only fresh satellite readings are used (no cached position); it stops early when the accuracy is 10 m or better
-function bestFix(){return new Promise(res=>{if(!navigator.geolocation)return res(null);let best=fresh(),done=0,w=null;
+// The GPS reading that is already running in the background (no cached position, at most 8 seconds old) is used at once when the photo is taken; only if there is none, it waits up to 3 seconds
+function bestFix(){return new Promise(res=>{const f0=fresh();if(f0)return res(f0);if(!navigator.geolocation)return res(null);let best=null,done=0,w=null;
  const fin=()=>{if(done)return;done=1;clearInterval(iv);if(w!=null)navigator.geolocation.clearWatch(w);if(best)gset({coords:{latitude:+best.la,longitude:+best.lo,accuracy:best.ac}});res(best)},
- take=p=>{const f=mkFix(p);if(!best||f.ac<best.ac)best=f;if(best.ac<=10)fin()},t0=Date.now(),iv=setInterval(()=>{if(Date.now()-t0>=10000)fin()},250);
- w=navigator.geolocation.watchPosition(take,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:10000});
- navigator.geolocation.getCurrentPosition(take,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:10000});if(best&&best.ac<=10)fin()})}
+ take=p=>{const f=mkFix(p);if(!best||f.ac<best.ac)best=f;if(best.ac<=10)fin()},t0=Date.now(),iv=setInterval(()=>{if(Date.now()-t0>=3000)fin()},250);
+ w=navigator.geolocation.watchPosition(take,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:3000});
+ navigator.geolocation.getCurrentPosition(take,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:3000})})}
 // live camera: the picture is frozen at the tap, then the stamp (coordinates, accuracy, date and time) is added. Resolves {d,f,la,lo,tm} or null when cancelled
 function liveShot(line,mx,note){return new Promise(async resolve=>{let v=document.createElement('video'),stm;gpsStart();
   let cm=localStorage.getItem('cam')||'environment';
@@ -236,7 +236,7 @@ function liveShot(line,mx,note){return new Promise(async resolve=>{let v=documen
   const end=r=>{clearInterval(iv);stm.getTracks().forEach(x=>x.stop());o.remove();resolve(r)};$('#cx').onclick=()=>end(null);$('#sw').onclick=async()=>{if(busy)return;const n=cm=='user'?'environment':'user';try{await open(n);cm=n;localStorage.setItem('cam',n)}catch(e){alert('This camera could not be opened.')}};
   $('#sh').onclick=async()=>{if(busy)return;busy=1;$('#sh').disabled=1;$('#cx').disabled=1;$('#sw').disabled=1;
    const tm=new Date().toLocaleString(),w=Math.min(1600,v.videoWidth||1280),h=Math.round(v.videoHeight*w/v.videoWidth),c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(v,0,0,w,h);
-   $('#gs').textContent='⏳ Photo captured. Getting the exact location (maximum 10 seconds)...';
+   $('#gs').textContent='⏳ Photo captured. Saving...';
    const f=await bestFix(),la=f?f.la:'',lo=f?f.lo:'';
    const fs=Math.round(w/34),ls=Math.round(fs*1.4),hb=ls*(note?4:3)+Math.round(fs*.7),T=(t,y)=>{x.strokeText(t,12,y,w-24);x.fillText(t,12,y,w-24)};x.fillStyle='#000c';x.fillRect(0,h-hb,w,hb);x.fillStyle='#fff';x.strokeStyle='#000';x.lineWidth=Math.max(2,fs/9);x.lineJoin='round';x.font='bold '+fs+'px Arial';
    T(line,h-hb+ls);T(f?`Lat ${la}  Lng ${lo}  (accuracy ±${f.ac} m)`:'GPS location pending',h-hb+ls*2);T(tm,h-hb+ls*3);if(note){x.fillStyle='#ffd27a';T(note,h-hb+ls*4)}
