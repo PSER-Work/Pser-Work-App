@@ -70,20 +70,21 @@ function gxSurvey(buf,add,XL){XL=XL||XLSX;const wb=XL.read(buf,{type:'array'});l
   if(hi<0)continue;
   const bi=pick(H,[/^block[\s_]*(code|no\.?|#|number)?$/i,/block/i]),hh=pick(H,[/^hh[\s_]*(no\.?|#|number|num)$/i,/^hh$/i,/^house[\s_]*hold[\s_]*(no\.?|#|number)$/i,/^hh[\s_]*n/i]),
    la=pick(H,[/^lat(itude)?$/i,/latitude/i,/\blat\b/i]),lo=pick(H,[/^(lng|lon|long|longitude)$/i,/longitude/i,/\blon(g)?\b/i]),
-   cb=pick(H,[/lat\s*[\/,&-]?\s*(long|lng|lon)/i,/^(gps|location|coordinates?)$/i]);
+   cb=pick(H,[/lat\s*[\/,&-]?\s*(long|lng|lon)/i,/^(gps|location|coordinates?)$/i]),en=pick(H,[/^enumerator(\s*name)?$/i,/^(surveyor|surveyed\s*by|enumerator.*name|name.*enumerator)/i,/enumerator|surveyor/i]);
   const sep=la>=0&&lo>=0&&la!=lo,cc=cb>=0?cb:(la>=0&&la==lo?la:-1);
   if(bi<0||hh<0||!sep&&cc<0){GXWARN.push('Sheet "'+sn+'": the columns Block, HH No. and Latitude / Longitude were not all found (found: '+H.filter(x=>x).slice(0,12).join(', ')+').');continue}
   let n=0;for(let i=hi+1;i<a.length;i++){const x=a[i];if(!x||x[bi]==null||x[hh]==null)continue;
    let b=typeof x[bi]=='number'?String(Math.round(x[bi])):String(x[bi]).trim();if(!/^\d{6,10}$/.test(b))continue;
    let y,w;if(sep){y=parseFloat(x[la]);w=parseFloat(x[lo])}else{const m=String(x[cc]==null?'':x[cc]).match(/-?\d+(?:\.\d+)?/g);if(!m||m.length<2)continue;y=parseFloat(m[0]);w=parseFloat(m[1])}
    if(!isFinite(y)||!isFinite(w))continue;if(y>50&&w<50){const t=y;y=w;w=t}if(y<20||y>40||w<58||w>80)continue;
-   add(b,null,{[gxh(x[hh])]:[gxr5(y),gxr5(w)]},'survey');n++}
+   let e='';if(en>=0&&x[en]!=null){e=String(x[en]).replace(/\d[\d-]{5,}/g,'').replace(/[\/|,;()\[\]]+/g,' ').replace(/\s+/g,' ').trim();if(!e||e=='-')e=String(x[en]).trim();if(e=='-')e='';e=e.slice(0,60)}
+   add(b,null,{[gxh(x[hh])]:[gxr5(y),gxr5(w)]},'survey',e);n++}
   if(n)found+=n}
  return found}
 // files: [{name,buf:Uint8Array}] -> {code:{kr:[],sr:[],h:{}}}.  Accepts .kmz .kml .zip (of kmz / kml / shapefile) .shp+.dbf
 async function geoParseFiles(files,onP,ZIP){ZIP=ZIP||JSZip;const out={},shp={},dbf={};let cnt=0;GXWARN=[];
  const get=c=>out[c]||(out[c]={kr:[],sr:[],h:{}});
- const addK=(c,r,h)=>{const o=get(c);if(r)r.forEach(x=>o.kr.push(x));if(h)Object.assign(o.h,h)};
+ const addK=(c,r,h,src,en)=>{const o=get(c);if(r)r.forEach(x=>o.kr.push(x));if(h){if(en){o.e=o.e||[];let i=o.e.indexOf(en);if(i<0)i=o.e.push(en)-1;Object.keys(h).forEach(k=>h[k][2]=i)}Object.assign(o.h,h)}};
  const txt=u=>new TextDecoder('utf-8').decode(u);
  const walk=async(name,buf)=>{const nm=String(name).replace(/\\/g,'/'),ext=(nm.split('.').pop()||'').toLowerCase(),base=nm.split('/').pop().replace(/\.[^.]+$/,'');
   if(ext=='kml'){gxParseKml(txt(buf),base,addK);cnt++}
@@ -97,17 +98,24 @@ async function geoParseFiles(files,onP,ZIP){ZIP=ZIP||JSZip;const out={},shp={},d
  return out}
 
 // ---------------- device cache + automatic fetch of the boundary of every assigned block ----------------
+// boundaries that are built into the app (files bnd_<TEHSIL>.json, made from the shapefiles): used whenever the server has no boundary for a block
+let GST={};
+async function geoStatic(b){const k=gxn((S&&S.tn)||'');if(!k)return null;let m=GST[k];
+ if(!m){m=await g('GS:'+k);if(m)GST[k]=m}
+ if(!m&&navigator.onLine){try{const c=new AbortController(),t=setTimeout(()=>c.abort(),20000),r=await fetch('bnd_'+k+'.json',{signal:c.signal});clearTimeout(t);if(r.ok){m=await r.json();GST[k]=m;await st('GS:'+k,m)}}catch(e){}}
+ return m&&b?(m[b]||null):(m?1:null)}
 async function geoFetch(bs,ms){bs=bs.slice(0,40);try{const j=await postU((S&&S.api)||API,{act:'bnd_get',bs},null,ms||20000),gv=String(j.gv||'');
- for(const b of bs){const d=j.bnd&&j.bnd[b],rec=d&&d.r&&d.r.length?{r:d.r,h:d.h||{},v:d.v||'',gv,t:Date.now()}:{none:1,gv,t:Date.now()};GEO[b]=rec;await st('G:'+b,rec)}return 1}catch(e){return 0}}
+ for(const b of bs){const d=j.bnd&&j.bnd[b],r=(d&&d.r)||[],h=(d&&d.h)||{},rec={r,h,v:(d&&d.v)||'',gv,t:Date.now()};if(!r.length&&!Object.keys(h).length)rec.none=1;GEO[b]=rec;await st('G:'+b,rec)}return 1}catch(e){return 0}}
+// returns {r:[rings],h:{hh:[lat,lng]}} or null.  Boundary: server copy first, then the one built into the app
 async function geoGet(b,fetchNow){let x=GEO[b];if(!x){x=await g('G:'+b);if(x)GEO[b]=x}
- if(x&&!x.none)return x;
- if(fetchNow!==false&&navigator.onLine&&(!x||Date.now()-x.t>6*36e5)){await geoFetch([b],8000);x=GEO[b]}
- return x&&!x.none?x:null}
+ if((!x||x.none||!x.r||!x.r.length)&&fetchNow!==false&&navigator.onLine&&(!x||Date.now()-x.t>6*36e5)){await geoFetch([b],8000);x=GEO[b]}
+ if(!x||!x.r||!x.r.length){const sr=await geoStatic(b);if(sr){x=Object.assign({h:{}},x||{},{r:sr,none:0});GEO[b]=x}}
+ return x&&((x.r&&x.r.length)||(x.h&&Object.keys(x.h).length))?x:null}
 // called after every sync: fetches (once) the boundary of the blocks that were just assigned, or again after the administrator uploaded new boundaries
 function geoMerge(j){if(!S||S.role!='member'||GEOQ||!navigator.onLine)return;const gv=String((j&&j.gv)||'');GEOQ=1;
  (async()=>{try{const need=[];for(const b of S.blocks){if(b.s=='complete')continue;let x=GEO[b.b]||await g('G:'+b.b);if(x)GEO[b.b]=x;
    if(!x||(gv&&x.gv!==gv)||(x.none&&Date.now()-x.t>6*36e5))need.push(b.b)}
-  if(need.length)await geoFetch(need)}catch(e){}GEOQ=0})()}
+  if(need.length)await geoFetch(need);await geoStatic()}catch(e){}GEOQ=0})()}
 
 // ---------------- geofence ----------------
 function geoPop(title,html,color){return new Promise(res=>{const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;background:#000a;z-index:99999;display:flex;align-items:center;justify-content:center;padding:18px';
@@ -126,7 +134,7 @@ async function geoGate(r,mode){if(!GEOCFG.on||!S||S.role!='member'||!r)return tr
  if(mode=='open')V.gok=r.id;return true}
 // small status line on the household list: inside / near / outside
 function geoStatus(){clearInterval(GEOT);if(!$('#gst'))return;
- const tick=async()=>{const e=$('#gst');if(!e||!V.b){clearInterval(GEOT);return}let geo=GEO[V.b];if(!geo)geo=await g('G:'+V.b);if(!geo||geo.none||!geo.r){e.style.display='none';return}GEO[V.b]=geo;
+ const tick=async()=>{const e=$('#gst');if(!e||!V.b){clearInterval(GEOT);return}const geo=await geoGet(V.b,false);if(!geo||!geo.r||!geo.r.length){e.style.display='none';return}
   const f=GPS&&Date.now()-GPS.t<=GEOCFG.maxAge?GPS:null;e.style.display='block';
   if(!f){e.style.background='#eef2f7';e.innerHTML='📡 Waiting for GPS to check your position...';return}
   const d=Math.max(0,geoDist(geo.r,+f.la,+f.lo)-Math.min(f.ac||0,GEOCFG.acc));
@@ -136,15 +144,15 @@ function geoStatus(){clearInterval(GEOT);if(!$('#gst'))return;
  tick();GEOT=setInterval(tick,4000)}
 
 // ---------------- KMZ export (same layout as the Liaquatpur block KMZ files: yellow boundary, blue 9 px dots, survey data in the pop-up) ----------------
-function kmzDesc(b,r,pt,src,mh){const E=gxe,cl=x=>x==null||x===''?'-':E(x),M=mh&&r.m?mh.map((n,i)=>[n,r.m[i]]):[],mv=n=>{const i=(mh||[]).findIndex(x=>String(x).trim().toLowerCase()==n);return i>=0&&r.m&&r.m[i]!=null&&String(r.m[i]).trim()!=''&&String(r.m[i]).trim()!='-'?String(r.m[i]).trim():''},
+function kmzDesc(b,r,pt,src,mh,en){const E=gxe,cl=x=>x==null||x===''?'-':E(x),M=mh&&r.m?mh.map((n,i)=>[n,r.m[i]]):[],mv=n=>{const i=(mh||[]).findIndex(x=>String(x).trim().toLowerCase()==n);return i>=0&&r.m&&r.m[i]!=null&&String(r.m[i]).trim()!=''&&String(r.m[i]).trim()!='-'?String(r.m[i]).trim():''},
  A=[];
  for(const k of Object.keys(r.v||{})){const dd=dsc(k);
   if(stOf(r,k)[0]){A.push([k,dd,'','Same in tab','Same in tab']);continue}
   if(bool(k,r.v[k])){const s=solv(r,k),a=r.a?r.a[k]:null;A.push([k,dd,'',(neOf(r,k)[0]?'Not editable in app':lab(k,r.v[k]))+(s[0]?' ('+s[0]+')':''),lab(k,a)+(s[1]?' ('+s[1]+')':'')]);continue}
   mem(k,r).forEach(m=>A.push([k,dd,m.n,lab(k,m.b)||m.b,lab(k,m.a)||m.a]))}
- const st=r.s||'Pending',col=r.s=='Submitted'?'#1e8e3e':r.s=='Draft'?'#e69500':'#8a94a3',enu=mv('enumerator')||r.sb||'',dt=mv('completed at')||mv('marked at')||mv('started at')||r.sa||'',
+ const st=r.s||'Pending',col=r.s=='Submitted'?'#1e8e3e':r.s=='Draft'?'#e69500':'#8a94a3',enu=en||mv('enumerator')||r.sb||'',dt=mv('completed at')||mv('marked at')||mv('started at')||r.sa||'',
   td='padding:2px 6px;border:1px solid #bbb';
- return `<div style="font-family:Arial;font-size:13px;min-width:220px"><b>HH No.: ${E(r.h)}</b><br>Block: ${E(b)}<br>Enumerator: ${cl(enu)}<br>Date: ${cl(dt)}<br>Status: <b style="color:${col}">${E(st)}</b><br>`+
+ return `<div style="font-family:Arial;font-size:13px;min-width:220px"><b>HH No.: ${E(r.h)}</b><br>Block: ${E(b)}<br>Enumerator: <b>${cl(enu)}</b><br>Date: ${cl(dt)}<br>Status: <b style="color:${col}">${E(st)}</b><br>`+
  (pt?`Lat/Long: ${pt[0].toFixed(7)}, ${pt[1].toFixed(7)}<br><br><a href="https://www.google.com/maps/dir/?api=1&amp;destination=${pt[0]},${pt[1]}&amp;travelmode=driving" target="_blank" style="display:inline-block;background:#1a73e8;color:#ffffff;padding:8px 14px;border-radius:4px;text-decoration:none;font-weight:bold">&#128205; Get Directions</a><br>`:'Lat/Long: -<br>')+
  `<br><b>Head of family:</b> ${cl(r.hof)} · <b>Contact:</b> ${cl(r.mn&&r.mn.Contact)}<br><b>Remarks:</b> ${cl(r.rem)}${r.mn&&r.mn.OutLoc=='Yes'?'<br><b>Out of block location:</b> Yes':''}<br>`+
  `<br><b>Anomalies (${A.length})</b><table border="1" cellspacing="0" cellpadding="3" style="border-collapse:collapse;font-size:12px"><tr style="background:#1e5aa8;color:#fff"><th>Code</th><th>Member</th><th>Before</th><th>After</th></tr>`+
@@ -157,7 +165,8 @@ async function kmzBuild(b,rows,geo,bl,ZIP,mh){ZIP=ZIP||JSZip;mh=mh||(typeof S!='
   let pt=h[gxh(r.h)],src='survey';if(!pt&&r.lat&&r.lng&&isFinite(+r.lat)&&isFinite(+r.lng)){pt=[+r.lat,+r.lng];src='app house photo'}
   if(!pt&&r.lat2&&r.lng2&&isFinite(+r.lat2)&&isFinite(+r.lng2)){pt=[+r.lat2,+r.lng2];src='app door photo'}
   if(!pt)return '';withLoc++;
-  return `<Placemark><name>${gxe(r.h)}</name><description>${cd(kmzDesc(b,r,pt,src,mh))}</description><styleUrl>#hh</styleUrl><Point><coordinates>${pt[1]},${pt[0]},0</coordinates></Point></Placemark>`}).filter(Boolean).join('\n');
+  const en=pt[2]!=null&&h._e?String(h._e[pt[2]]||''):'';
+  return `<Placemark><name>${gxe(r.h)}</name>${en?'<Snippet maxLines="1">'+gxe('Enumerator: '+en)+'</Snippet>':''}<description>${cd(kmzDesc(b,r,pt,src,mh,en))}</description><styleUrl>#hh</styleUrl><Point><coordinates>${pt[1]},${pt[0]},0</coordinates></Point></Placemark>`}).filter(Boolean).join('\n');
  const ring2=r=>{const a=[];for(let i=0;i<r.length;i+=2)a.push(r[i+1]+','+r[i]+',0');if(a.length&&a[0]!=a[a.length-1])a.push(a[0]);return a.join(' ')},
   ti=mh.findIndex(x=>String(x).trim().toLowerCase()=='tehsil'),tehsil=(rows.find(r=>ti>=0&&r.m&&r.m[ti])||{m:[]}).m[ti]||((typeof S!='undefined'&&S&&S.tn)||'');
  const poly=rings.length?`<Placemark><name>${gxe(b)}</name><description>${gxe('Block Code: '+b+'\nArea: \nTehsil: '+tehsil+'\nHouseholds: '+rows.length+' (Submitted '+cs.s+', Draft '+cs.d+', Pending '+cs.p+')')}</description><styleUrl>#blk</styleUrl><MultiGeometry>${rings.map(r=>`<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${ring2(r)}</coordinates></LinearRing></outerBoundaryIs></Polygon>`).join('')}</MultiGeometry></Placemark>`:'';
@@ -181,7 +190,7 @@ async function kmzAll(btn){const m=$('#gm'),t=btn.textContent,say=(x,c)=>{if(m){
   const by={};rows.forEach(r=>{if(r.b)(by[r.b]=by[r.b]||[]).push(r)});const bl=Object.keys(by).sort(),geo={};
   for(let i=0;i<bl.length;i+=40){const j=await post({act:'bnd_get',bs:bl.slice(i,i+40)});Object.assign(geo,j.bnd||{});say(`Reading boundaries ${Math.min(i+40,bl.length)}/${bl.length}...`)}
   const z=new JSZip();let n=0,np=0,nb=0,skip=0;
-  for(let i=0;i<bl.length;i++){const b=bl[i],g=geo[b]||null,k=await kmzBuild(b,by[b],g,{},null,first.mh);
+  for(let i=0;i<bl.length;i++){const b=bl[i];let g=geo[b]||null;if(!g||!g.r||!g.r.length){const sr=await geoStatic(b);if(sr)g=Object.assign({h:{}},g||{},{r:sr})}const k=await kmzBuild(b,by[b],g,{},null,first.mh);
    if(!k.withLoc&&!k.hasB){skip++;continue}z.file(b+'.kmz',await k.blob.arrayBuffer());n++;np+=k.withLoc;if(k.hasB)nb++;if(i%8==0){say(`Creating KMZ files ${i+1}/${bl.length}...`);await gxSleep(0)}}
   if(!n)throw 'No block has a boundary or a matched household location yet. Upload the boundaries and the survey data first.';
   say('Creating ZIP...');dl(await z.generateAsync({type:'blob',compression:'STORE'}),((typeof DISTRICT!='undefined'?DISTRICT+' ':'')+(S.tn||'')+' KMZ files.zip').replace(/\s+/g,'_'));
@@ -205,7 +214,7 @@ async function geoUpload(){const inp=$('#gf'),m=$('#gm'),bt=$('#gb'),say=(t,c)=>
   if(!all)throw (GXWARN.length?GXWARN[0]+' ':'')+'No block boundary or household point was found in the selected files.';
   const allow=geoAllowed(),items=[];let skip=0;
   for(const code of Object.keys(res).sort()){if(allow&&!allow.has(code)){skip++;continue}const o=res[code],rings=o.sr.length?o.sr:o.kr,it={b:code};
-   if(rings.length)it.r=gxPack(rings);if(Object.keys(o.h).length)it.h=o.h;if(it.r||it.h)items.push(it)}
+   if(rings.length)it.r=gxPack(rings);if(Object.keys(o.h).length){it.h=o.h;if(o.e&&o.e.length)it.h._e=o.e}if(it.r||it.h)items.push(it)}
   if(!items.length)throw `None of the ${all} blocks in these files belongs to this tehsil (${skip} skipped).`;
   let i=0,n=0,bad=0;const t0=Date.now();
   while(i<items.length){const part=items.slice(i,i+25);let ok=0;
